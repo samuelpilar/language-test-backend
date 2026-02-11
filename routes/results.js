@@ -5,7 +5,106 @@ const { authenticateToken } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/helpers');
 
 // ============================================================================
-// Routes
+// Public Routes (No Authentication Required)
+// ============================================================================
+
+/**
+ * POST /api/results/save
+ * Saves test results from anonymous frontend test
+ * This is a public endpoint - no authentication required
+ */
+router.post('/save', asyncHandler(async (req, res) => {
+    const {
+        studentName,
+        dni,
+        language,
+        totalQuestions,
+        correctAnswers,
+        incorrectAnswers,
+        scorePercentage,
+        levelAchieved,
+        timeLimitSeconds,
+        timeUsedSeconds,
+        axisResults
+    } = req.body;
+
+    // Validate required fields
+    if (!studentName || !language || !levelAchieved) {
+        return res.status(400).json({ error: 'Datos incompletos' });
+    }
+
+    // Start a transaction
+    const client = await db.pool.connect();
+
+    try {
+        await client.query('BEGIN');
+
+        // Insert the test attempt (without user_id for anonymous tests)
+        const testResult = await client.query(
+            `INSERT INTO test_attempts (
+                user_id, student_name, language, test_date,
+                total_questions, correct_answers, incorrect_answers,
+                score_percentage, level_achieved,
+                time_limit_seconds, time_used_seconds,
+                started_at, completed_at, flag_count, is_cancelled
+            ) VALUES (
+                NULL, $1, $2, NOW(),
+                $3, $4, $5, $6, $7, $8, $9,
+                NOW() - INTERVAL '1 second' * $9, NOW(), 0, false
+            ) RETURNING id`,
+            [
+                studentName, language, totalQuestions, correctAnswers,
+                incorrectAnswers, scorePercentage, levelAchieved,
+                timeLimitSeconds, timeUsedSeconds
+            ]
+        );
+
+        const testAttemptId = testResult.rows[0].id;
+
+        // Insert individual answers if provided
+        if (axisResults && Array.isArray(axisResults)) {
+            for (const axis of axisResults) {
+                if (axis.answers && Array.isArray(axis.answers)) {
+                    for (const answer of axis.answers) {
+                        await client.query(
+                            `INSERT INTO test_answers (
+                                test_attempt_id, question_id, question_type,
+                                question_level, selected_option, correct_option,
+                                is_correct
+                            ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                            [
+                                testAttemptId,
+                                answer.questionId || 'unknown',
+                                axis.axis,
+                                answer.level || axis.level,
+                                answer.selected,
+                                answer.correctOption,
+                                answer.correct
+                            ]
+                        );
+                    }
+                }
+            }
+        }
+
+        await client.query('COMMIT');
+
+        res.status(201).json({
+            success: true,
+            testId: testAttemptId,
+            message: 'Resultados guardados exitosamente'
+        });
+
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+}));
+
+// ============================================================================
+// Authenticated Routes
 // ============================================================================
 
 /**
