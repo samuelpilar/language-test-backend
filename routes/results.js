@@ -40,6 +40,7 @@ router.post('/save', asyncHandler(async (req, res) => {
         await client.query('BEGIN');
 
         // Insert the test attempt (without user_id for anonymous tests)
+        const startedAt = new Date(Date.now() - (timeUsedSeconds * 1000));
         const testResult = await client.query(
             `INSERT INTO test_attempts (
                 user_id, student_name, language, test_date,
@@ -50,12 +51,12 @@ router.post('/save', asyncHandler(async (req, res) => {
             ) VALUES (
                 NULL, $1, $2, NOW(),
                 $3, $4, $5, $6, $7, $8, $9,
-                NOW() - INTERVAL '1 second' * $9, NOW(), 0, false
+                $10, NOW(), 0, false
             ) RETURNING id`,
             [
                 studentName, language, totalQuestions, correctAnswers,
                 incorrectAnswers, scorePercentage, levelAchieved,
-                timeLimitSeconds, timeUsedSeconds
+                timeLimitSeconds, timeUsedSeconds, startedAt
             ]
         );
 
